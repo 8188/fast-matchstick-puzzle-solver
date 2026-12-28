@@ -1,6 +1,7 @@
 import { ITransformationProvider } from './ITransformationProvider.js';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 
 interface CharacterRule {
   character: string;
@@ -61,7 +62,7 @@ export class MemoryTransformationProvider implements ITransformationProvider {
 
   private async loadRules(): Promise<void> {
     // 加载 standard.json 和 handwritten.json
-    const rulesDir = path.join(process.cwd(), 'backend', 'rules');
+    const rulesDir = await this.resolveRulesDir();
     
     const standardPath = path.join(rulesDir, 'standard.json');
     const handwrittenPath = path.join(rulesDir, 'handwritten.json');
@@ -89,6 +90,24 @@ export class MemoryTransformationProvider implements ITransformationProvider {
     } catch (error: any) {
       throw new Error(`Failed to load rules: ${error.message}`);
     }
+  }
+
+  private async resolveRulesDir(): Promise<string> {
+    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    const candidates = [
+      path.resolve(moduleDir, '..', '..', 'rules'), // backend/src/providers -> backend/rules
+      path.resolve(moduleDir, '..', '..', 'backend', 'rules'), // dist/providers -> backend/rules
+      path.resolve(process.cwd(), 'backend', 'rules')
+    ];
+    for (const dir of candidates) {
+      try {
+        await fs.access(path.join(dir, 'standard.json'));
+        return dir;
+      } catch {
+        // 尝试下一个候选目录
+      }
+    }
+    return candidates[0];
   }
 
   private makeKey(character: string, mode: string): string {

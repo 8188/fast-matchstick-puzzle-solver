@@ -13,6 +13,7 @@ export interface SolveOptions {
   mode: 'standard' | 'handwritten';
   moveCount: number;  // 支持任意正整数，当前限制 <= MAX_SUPPORTED_MOVE_COUNT
   maxSolutions?: number;
+  maxMutations?: number;
 }
 
 export interface Solution {
@@ -41,6 +42,23 @@ export interface SolveResult {
   uniqueTokensCount?: number;  // 唯一token数量
 }
 
+const MAX_VALIDATION_CACHE_SIZE = 100000;
+const MAX_SOLVE_CACHE_SIZE = 1000;
+const SEARCH_LIMIT_EXCEEDED = {};
+
+interface ChangeRecord {
+  positions: number[];
+  froms: string[];
+  tos: string[];
+  operations: string[];
+}
+
+interface SearchBudget {
+  explored: number;
+  limit?: number;
+  exhausted: boolean;
+}
+
 /**
  * MatchstickSolver — 基于变换提供者的火柴棒求解器实现。
  * 提供：字符串分词、变换查询、穷举验证和结果去重；包含本地缓存以提高性能。
@@ -48,6 +66,7 @@ export interface SolveResult {
 export class MatchstickSolver {
   private transformationCache = new Map<string, string[]>();
   private validationCache = new Map<string, boolean>();
+  private solveCache = new Map<string, { solutions: Solution[]; candidatesExplored: number }>();
   
   // 性能统计
   private cacheHits = 0;
@@ -71,11 +90,12 @@ export class MatchstickSolver {
   }
   
   /**
-   * 清除本地缓存（transformationCache 与 validationCache）
+   * 清除本地缓存（transformationCache、validationCache 与 solveCache）
    */
   clearAllCaches(): void {
     this.transformationCache.clear();
     this.validationCache.clear();
+    this.solveCache.clear();
     this.cacheHits = 0;
     this.cacheMisses = 0;
     this.validationTimeMs = 0;
@@ -110,8 +130,7 @@ export class MatchstickSolver {
     // 将手写标记中的小写 h 归一化为大写 H（例如 "(1)h" -> "(1)H"）
     const equation = (options.equation || '').replace(/(\(\d+\))h/gi, '$1H');
 
-    // 清除上一次求解留下的验证缓存和统计数据
-    this.validationCache.clear();
+    // 重置本次求解的统计数据；验证缓存跨请求保留，仅在清除缓存或规则变更时清空
     this.cacheHits = 0;
     this.cacheMisses = 0;
     this.validationTimeMs = 0;
@@ -124,11 +143,9 @@ export class MatchstickSolver {
     let totalCandidatesExplored = 0;
     
     for (const tokens of tokenVariants) {
-      let results;
-      
       // 根据 moveCount 分发到不同的求解策略
       // 使用泛化的 solveMoveN 求解任意 N 根火柴
-      results = await this.solveMoveN(tokens, options.mode, options.moveCount);
+      const results = await this.solveMoveN(tokens, options.mode, options.moveCount, options.maxMutations);
       
       allSolutions.push(...results.solutions);
       totalCandidatesExplored += results.candidatesExplored;
@@ -176,19 +193,21 @@ export class MatchstickSolver {
    */
   private getAllTokenizeVariants(equation: string, mode: string): string[][] {
     const variants: string[][] = [];
+    const seen = new Set<string>();
+    const addVariant = (tokens: string[]) => {
+      const key = tokens.join('\u0001');
+      if (!seen.has(key)) {
+        seen.add(key);
+        variants.push(tokens);
+      }
+    };
     
     // 默认分词（优先识别 '11'）
-    variants.push(this.tokenize(equation, mode));
+    addVariant(this.tokenize(equation, mode));
     
     // 若存在连续的 '1'（例如 '111'），生成备用分词变体以覆盖边界歧义
     if (/1{3,}/.test(equation)) {
-      // 使用备用分词策略以产生不同的分词边界
-      const altTokens = this.tokenizeAlternative(equation, mode);
-      const defaultStr = JSON.stringify(variants[0]);
-      const altStr = JSON.stringify(altTokens);
-      if (altStr !== defaultStr) {
-        variants.push(altTokens);
-      }
+      addVariant(this.tokenizeAlternative(equation, mode));
     }
     
     return variants;
@@ -248,27 +267,45 @@ export class MatchstickSolver {
   private async solveMoveN(
     tokens: string[],
     mode: string,
-    N: number
+    N: number,
+    maxMutations?: number
   ): Promise<{ solutions: Solution[], candidatesExplored: number }> {
+    const cacheKey = `${mode}|${N}|${maxMutations ?? ''}|${tokens.join('\u0001')}`;
+    const cached = this.solveCache.get(cacheKey);
+    if (cached) {
+      this.cacheHits++;
+      return cached;
+    }
+    this.cacheMisses++;
+
     // 收集 N-1 根可达的解，用于后续过滤
     let subSolutionEquations = new Set<string>();
     if (N > 1) {
-      const subResult = await this.solveMoveN(tokens, mode, N - 1);
+      const subResult = await this.solveMoveN(tokens, mode, N - 1, maxMutations);
       for (const s of subResult.solutions) {
         subSolutionEquations.add(s.equation.replace(/ /g, ''));
       }
     }
 
     const solutions: Solution[] = [];
-    let candidatesExplored = 0;
+    const seenCandidates = new Set<string>();
+    const budget: SearchBudget = { explored: 0, limit: maxMutations, exhausted: false };
     
     const combinations = getRecommendedCombinations(N);
     const transformCache = await this.buildTransformCache(tokens, mode, combinations);
     
+    // 就地回溯会修改 tokens，复制一份避免污染调用方及缓存
+    const workingTokens = [...tokens];
     for (const combination of combinations) {
-      const combResults = await this.applyCombination(tokens, mode, combination, transformCache);
-      solutions.push(...combResults.solutions);
-      candidatesExplored += combResults.candidatesExplored;
+      if (budget.exhausted) break;
+      const combSolutions = this.applyCombination(
+        workingTokens,
+        combination,
+        transformCache,
+        seenCandidates,
+        budget
+      );
+      solutions.push(...combSolutions);
     }
     
     // 过滤掉移动更少根火柴即可得到的等价解
@@ -276,7 +313,20 @@ export class MatchstickSolver {
       ? this.dedup(solutions).filter(s => !subSolutionEquations.has(s.equation.replace(/ /g, '')))
       : this.dedup(solutions);
 
-    return { solutions: filtered, candidatesExplored };
+    const result = { solutions: filtered, candidatesExplored: budget.explored };
+    this.setSolveCache(cacheKey, result);
+    return result;
+  }
+
+  private setSolveCache(
+    key: string,
+    value: { solutions: Solution[]; candidatesExplored: number }
+  ): void {
+    if (!this.solveCache.has(key) && this.solveCache.size >= MAX_SOLVE_CACHE_SIZE) {
+      const oldestKey = this.solveCache.keys().next().value;
+      if (oldestKey !== undefined) this.solveCache.delete(oldestKey);
+    }
+    this.solveCache.set(key, value);
   }
   
   /**
@@ -298,18 +348,22 @@ export class MatchstickSolver {
       }
     }
     
-    // 为每个操作类型构建缓存
+    // 并发预取所有需要的变换，避免对图数据库逐条串行查询
+    const pending: Promise<void>[] = [];
     for (const op of neededOps) {
       const opCache = new Map<string, string[]>();
+      cache.set(op, opCache);
       
       for (const token of uniqueTokens) {
         const normalizedToken = token === ' ' ? 'SPACE' : token;
-        const targets = await this.getTransformations(normalizedToken, mode, op);
-        opCache.set(token, targets);
+        pending.push(
+          this.getTransformations(normalizedToken, mode, op).then(targets => {
+            opCache.set(token, targets);
+          })
+        );
       }
-      
-      cache.set(op, opCache);
     }
+    await Promise.all(pending);
     
     return cache;
   }
@@ -317,48 +371,57 @@ export class MatchstickSolver {
   /**
    * 应用一个具体的变换组合到等式上
    */
-  private async applyCombination(
+  private applyCombination(
     tokens: string[],
-    mode: string,
     combination: TransformationCombination,
-    transformCache: Map<string, Map<string, string[]>>
-  ): Promise<{ solutions: Solution[], candidatesExplored: number }> {
+    transformCache: Map<string, Map<string, string[]>>,
+    seenCandidates: Set<string>,
+    budget: SearchBudget
+  ): Solution[] {
     const solutions: Solution[] = [];
-    let candidatesExplored = 0;
+    const record: ChangeRecord = { positions: [], froms: [], tos: [], operations: [] };
     
-    // 递归应用所有操作
-    const applyOperations = (
-      currentTokens: string[],
-      currentChanges: Change[],
-      operationIndex: number
-    ) => {
+    // 递归应用所有操作（原地修改 tokens，回溯时恢复）
+    const applyOperations = (operationIndex: number) => {
       // 所有操作都已应用完毕
       if (operationIndex >= combination.operations.length) {
-        candidatesExplored++;
+        if (budget.limit !== undefined && budget.explored >= budget.limit) {
+          budget.exhausted = true;
+          throw SEARCH_LIMIT_EXCEEDED;
+        }
+        budget.explored++;
         
-        // 清理空格和空字符串
-        const cleaned = currentTokens.filter(t => t !== ' ' && t !== '');
+        // 清理空格和空字符串并拼接等式
+        let equation = '';
+        for (let i = 0; i < tokens.length; i++) {
+          const token = tokens[i];
+          if (token !== ' ' && token !== '') equation += token;
+        }
         
-        // 快速语法检查
-        if (!this.quickSyntaxCheck(cleaned)) return;
+        // 候选级去重：同一等式只做一次语法检查与求值
+        if (seenCandidates.has(equation)) return;
+        seenCandidates.add(equation);
         
-        // 验证是否为合法等式
-        if (this.isValidEquation(cleaned)) {
-          solutions.push({
-            equation: cleaned.join(''),
-            changes: [...currentChanges]
+        if (!this.quickSyntaxCheck(equation)) return;
+        if (!this.isValidEquation(equation)) return;
+        
+        // 仅为有效解构造 changes 对象
+        const changes: Change[] = [];
+        for (let i = 0; i < record.positions.length; i++) {
+          changes.push({
+            position: record.positions[i],
+            from: record.froms[i],
+            to: record.tos[i],
+            operation: record.operations[i]
           });
         }
+        solutions.push({ equation, changes });
         return;
       }
       
       const operation = combination.operations[operationIndex];
       const opCache = transformCache.get(operation);
-      
-      if (!opCache) {
-        // 未找到该操作的缓存，跳过
-        return;
-      }
+      if (!opCache) return;
       
       const metadata = TRANSFORMATION_METADATA[operation];
       
@@ -366,28 +429,32 @@ export class MatchstickSolver {
       if (metadata.picked > 0 && metadata.placed > 0) {
         // MOVE 类操作（MOVE_1, MOVE_2, MOVE_SUB, MOVE_ADD）
         this.applyMoveOperation(
-          currentTokens, currentChanges, operationIndex,
+          tokens, record, operationIndex,
           operation, opCache, applyOperations
         );
       } else if (metadata.picked > 0 && metadata.placed === 0) {
         // REMOVE 类操作（REMOVE_1, REMOVE_2）
         this.applyRemoveOperation(
-          currentTokens, currentChanges, operationIndex,
+          tokens, record, operationIndex,
           operation, opCache, applyOperations
         );
       } else if (metadata.picked === 0 && metadata.placed > 0) {
         // ADD 类操作（ADD_1, ADD_2）
         this.applyAddOperation(
-          currentTokens, currentChanges, operationIndex,
+          tokens, record, operationIndex,
           operation, opCache, applyOperations
         );
       }
     };
     
     // 从第一个操作开始递归应用
-    applyOperations(tokens, [], 0);
+    try {
+      applyOperations(0);
+    } catch (error) {
+      if (error !== SEARCH_LIMIT_EXCEEDED) throw error;
+    }
     
-    return { solutions, candidatesExplored };
+    return solutions;
   }
   
   /**
@@ -395,11 +462,11 @@ export class MatchstickSolver {
    */
   private applyMoveOperation(
     tokens: string[],
-    changes: Change[],
+    record: ChangeRecord,
     operationIndex: number,
     operation: string,
     opCache: Map<string, string[]>,
-    applyOperations: (tokens: string[], changes: Change[], index: number) => void
+    applyNext: (index: number) => void
   ) {
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -408,17 +475,19 @@ export class MatchstickSolver {
       if (!transformations || transformations.length === 0) continue;
       
       for (const target of transformations) {
-        const newTokens = [...tokens];
-        newTokens[i] = target;
+        tokens[i] = target;
+        record.positions.push(i);
+        record.froms.push(token);
+        record.tos.push(target);
+        record.operations.push(operation);
         
-        const newChanges = [...changes, {
-          position: i,
-          from: token,
-          to: target,
-          operation
-        }];
+        applyNext(operationIndex + 1);
         
-        applyOperations(newTokens, newChanges, operationIndex + 1);
+        record.positions.pop();
+        record.froms.pop();
+        record.tos.pop();
+        record.operations.pop();
+        tokens[i] = token;
       }
     }
   }
@@ -428,11 +497,11 @@ export class MatchstickSolver {
    */
   private applyRemoveOperation(
     tokens: string[],
-    changes: Change[],
+    record: ChangeRecord,
     operationIndex: number,
     operation: string,
     opCache: Map<string, string[]>,
-    applyOperations: (tokens: string[], changes: Change[], index: number) => void
+    applyNext: (index: number) => void
   ) {
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -441,17 +510,19 @@ export class MatchstickSolver {
       if (!transformations || transformations.length === 0) continue;
       
       for (const target of transformations) {
-        const newTokens = [...tokens];
-        newTokens[i] = target;
+        tokens[i] = target;
+        record.positions.push(i);
+        record.froms.push(token);
+        record.tos.push(target);
+        record.operations.push(operation);
         
-        const newChanges = [...changes, {
-          position: i,
-          from: token,
-          to: target,
-          operation
-        }];
+        applyNext(operationIndex + 1);
         
-        applyOperations(newTokens, newChanges, operationIndex + 1);
+        record.positions.pop();
+        record.froms.pop();
+        record.tos.pop();
+        record.operations.pop();
+        tokens[i] = token;
       }
     }
   }
@@ -461,11 +532,11 @@ export class MatchstickSolver {
    */
   private applyAddOperation(
     tokens: string[],
-    changes: Change[],
+    record: ChangeRecord,
     operationIndex: number,
     operation: string,
     opCache: Map<string, string[]>,
-    applyOperations: (tokens: string[], changes: Change[], index: number) => void
+    applyNext: (index: number) => void
   ) {
     // 策略1: 在现有 token 位置添加火柴
     for (let i = 0; i < tokens.length; i++) {
@@ -475,17 +546,19 @@ export class MatchstickSolver {
       if (!transformations || transformations.length === 0) continue;
       
       for (const target of transformations) {
-        const newTokens = [...tokens];
-        newTokens[i] = target;
+        tokens[i] = target;
+        record.positions.push(i);
+        record.froms.push(token);
+        record.tos.push(target);
+        record.operations.push(operation);
         
-        const newChanges = [...changes, {
-          position: i,
-          from: token,
-          to: target,
-          operation
-        }];
+        applyNext(operationIndex + 1);
         
-        applyOperations(newTokens, newChanges, operationIndex + 1);
+        record.positions.pop();
+        record.froms.pop();
+        record.tos.pop();
+        record.operations.pop();
+        tokens[i] = token;
       }
     }
     
@@ -495,17 +568,19 @@ export class MatchstickSolver {
       for (const newToken of spaceTransformations) {
         // 在每个可能的位置插入
         for (let insertIdx = 0; insertIdx <= tokens.length; insertIdx++) {
-          const newTokens = [...tokens];
-          newTokens.splice(insertIdx, 0, newToken);
+          tokens.splice(insertIdx, 0, newToken);
+          record.positions.push(insertIdx);
+          record.froms.push(' ');
+          record.tos.push(newToken);
+          record.operations.push(operation);
           
-          const newChanges = [...changes, {
-            position: insertIdx,
-            from: ' ',
-            to: newToken,
-            operation
-          }];
+          applyNext(operationIndex + 1);
           
-          applyOperations(newTokens, newChanges, operationIndex + 1);
+          record.positions.pop();
+          record.froms.pop();
+          record.tos.pop();
+          record.operations.pop();
+          tokens.splice(insertIdx, 1);
         }
       }
     }
@@ -587,36 +662,30 @@ export class MatchstickSolver {
   }
   
   /**
-   * 快速语法检查，提前过滤明显无效的等式?
-   * 不进行完整求值，只检查基本语法?
+   * 快速语法检查，提前过滤明显无效的等式
+   * 不进行完整求值，只检查基本语法
    */
-  private quickSyntaxCheck(tokens: string[]): boolean {
-    const expr = tokens.join('');
-    
+  private quickSyntaxCheck(expr: string): boolean {
     // 必须包含等号
     if (!expr.includes('=')) return false;
     
-    // 规范化表达式
-    const normalized = expr.replace(/ /g, '');
-    
     // '=+' '=-' 等特殊模式替换为占位，然后检测连续非法运算符
-    const withoutValidPatterns = normalized.replace(/=[\+\-]/g, '=N');
+    const withoutValidPatterns = expr.replace(/=[\+\-]/g, '=N');
     
     // 若存在连续运算符，则视为非法
     if (/[\+\-\*\/x=][\+\-\*\/x=]/.test(withoutValidPatterns)) return false;
     
     // 检查是否以运算符开头或结尾（除了一元正负号）
-    if (/^[\*\/x=]|[\+\-\*\/x]$/.test(normalized)) return false;
+    if (/^[\*\/x=]|[\+\-\*\/x]$/.test(expr)) return false;
     
     return true;
   }
 
   /**
-   * 验证给定 tokens 表示的等式是否为有效的数值等�?
+   * 验证给定等式字符串是否为有效的数值等式
    */
-  private isValidEquation(tokens: string[]): boolean {
-    const expr = tokens.join('');
-    const cacheKey = expr.replace(/ /g, '');
+  private isValidEquation(expr: string): boolean {
+    const cacheKey = expr;
     
     // 缓存命中则直接返回
     if (this.validationCache.has(cacheKey)) {
@@ -627,37 +696,24 @@ export class MatchstickSolver {
     this.cacheMisses++;
     const validationStart = performance.now();
     
-    // 不包含等号则不是有效等式
-    if (!expr.includes('=')) {
-      this.validationCache.set(cacheKey, false);
-      this.validationTimeMs += performance.now() - validationStart;
-      return false;
-    }
-    
-    // 规范化表达式（去除空格等）并排除非法运算符组合
-    const normalized = expr.replace(/ /g, '');
-    
-    // 将 '=+' 或 '=-' 等特殊模式替换为占位（避免误判），然后检测连续非法运算符
-    const withoutValidPatterns = normalized.replace(/=[\+\-]/g, '=N');
-    
-    // 若存在连续运算符（例如 '++'、'+*' 等），则视为非法表达式
-    if (/[\+\-\*\/x=][\+\-\*\/x=]/.test(withoutValidPatterns)) {
-      this.validationCache.set(cacheKey, false);
-      this.validationTimeMs += performance.now() - validationStart;
-      return false;
-    }
-    
     try {
       // 准备执行求值：将 (n)H -> n，替换乘法符号为 '*'，替换除号为 '/'
-      let evalExpr = expr
-        .replace(/\(\d+\)H/gi, match => match.match(/\d+/)![0]) // (7)H 或 (7)h -> 7
+      const evalExpr = expr
+        .replace(/\(\d+\)H/gi, match => match.slice(1, -2)) // (7)H 或 (7)h -> 7
         .replace(/x/g, '*')  // x -> *
         .replace(/÷/g, '/'); // ÷ -> /
       
+      // 过滤以 0 开头的多位数（如 01、012），但允许单独的 0
+      if (/(^|[^\d])0\d/.test(evalExpr)) {
+        this.setValidationCache(cacheKey, false);
+        this.validationTimeMs += performance.now() - validationStart;
+        return false;
+      }
+
       // 拆分为左右表达式并求值比较是否相等
       const parts = evalExpr.split('=');
       if (parts.length !== 2) {
-        this.validationCache.set(cacheKey, false);
+        this.setValidationCache(cacheKey, false);
         this.validationTimeMs += performance.now() - validationStart;
         return false;
       }
@@ -668,14 +724,22 @@ export class MatchstickSolver {
       
       // 比较左右结果的差值以判断等式是否成立
       const isValid = Math.abs(left - right) < 0.0001;
-      this.validationCache.set(cacheKey, isValid);
+      this.setValidationCache(cacheKey, isValid);
       this.validationTimeMs += performance.now() - validationStart;
       return isValid;
     } catch (error) {
-      this.validationCache.set(cacheKey, false);
+      this.setValidationCache(cacheKey, false);
       this.validationTimeMs += performance.now() - validationStart;
       return false;
     }
+  }
+
+  private setValidationCache(key: string, value: boolean): void {
+    if (!this.validationCache.has(key) && this.validationCache.size >= MAX_VALIDATION_CACHE_SIZE) {
+      const oldestKey = this.validationCache.keys().next().value;
+      if (oldestKey !== undefined) this.validationCache.delete(oldestKey);
+    }
+    this.validationCache.set(key, value);
   }
   
   /**

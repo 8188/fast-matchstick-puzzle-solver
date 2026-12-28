@@ -36,7 +36,7 @@ app.get('/api/health', (req, res) => {
  */
 app.post('/api/solve', async (req, res) => {
   try {
-    const { equation, mode = 'standard', moveCount = 1, maxSolutions = 100 } = req.body;
+    const { equation, mode = 'standard', moveCount = 1, maxSolutions = 100, maxMutations } = req.body;
     
     // 验证输入
     if (!equation || typeof equation !== 'string') {
@@ -53,12 +53,23 @@ app.post('/api/solve', async (req, res) => {
       });
     }
     
+    // 验证 maxMutations 参数（可选）
+    let mutationLimit: number | undefined;
+    if (maxMutations !== undefined) {
+      const parsed = Number(maxMutations);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        return res.status(400).json({ error: 'maxMutations must be a positive integer' });
+      }
+      mutationLimit = parsed;
+    }
+
     // 求解
     const options: SolveOptions = {
       equation,
       mode,
       moveCount,
-      maxSolutions
+      maxSolutions,
+      maxMutations: mutationLimit
     };
     
     const result = await solver.solve(options);
@@ -130,6 +141,7 @@ app.post('/api/rules/:mode/save', async (req, res) => {
     
     // 重新解析并保存 JSON
     RuleParser.parseAllRules();
+    solver.clearAllCaches();
     
     res.json({ 
       success: true, 

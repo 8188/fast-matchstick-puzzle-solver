@@ -1,6 +1,6 @@
 {
   "name": "fast-matchstick-puzzle-solver",
-  "version": "0.4",
+  "version": "0.5",
   "description": "High-performance matchstick puzzle solver with multiple backend support (Memory/FalkorDB/AuraDB/RealmDB)",
   "main": "dist/index.js",
   "type": "module",

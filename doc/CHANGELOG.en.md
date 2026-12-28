@@ -11,6 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v0.5] - 2026-12-28
+
+### Added
+- ⚡ **Solve and validation caches**: Added a bounded solve cache for `solveMoveN`; validation cache persists across requests with a size limit
+- 🧹 **Candidate deduplication**: Deduplicate candidate equations before syntax checking and expression validation within each search
+- 🎯 **`maxMutations` search cap**: Optional search budget supported in the API and solver, stopping the search immediately once reached
+- 🚫 **Invalid equation filtering**: Reject consecutive operators and multi-digit numbers with leading zeros, preventing results such as `(0)H(1)H`
+
+### Improved
+- ♻️ **In-place backtracking**: Track changes with primitive arrays and only construct `Change[]` objects for valid solutions
+- 🚀 **Concurrent transformation loading**: `buildTransformCache` fetches rules concurrently with `Promise.all`
+- 🧮 **Streamlined validation**: Combined syntax checking and equation validation while preserving handwritten `(n)H` normalization
+- 📁 **Robust rules directory resolution**: Supports both direct `tsx` execution and compiled output; rule saves now clear caches
+- 🧪 **Test alignment**: Test case solution counts and `maxMutations` now match the main project, with strict equality assertions
+
+### Fixed
+- Fixed TypeScript type errors in `RealmDBAdapter`; `pnpm exec tsc --noEmit` now passes cleanly
+
+---
+
 ## [v0.4] - 2026-03-10
 
 ### Added

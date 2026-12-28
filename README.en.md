@@ -2,7 +2,7 @@
 
 [ 中文](./README.md) | [ English](#)
 
-**Version: v0.4**
+**Version: v0.5**
 
 ---
 
@@ -16,6 +16,8 @@ A high-performance matchstick equation solver — a faster, backend-enabled cous
 -  🔧  **Generalized Move Algorithm**: Balance-model-based solver supporting 1 or 2 matchstick moves
 -  🎨  **SVG Live Preview**: Real-time matchstick equation rendering as you type
 -  ⚙️  **Advanced Syntax**: Supports `=+`, `=-`, leading sign expressions
+-  ⚡  **Solver Performance**: Persistent solve/validation caches, candidate deduplication, in-place backtracking, concurrent transformation loading, and an optional `maxMutations` search cap
+-  🚫  **Result Filtering**: Rejects consecutive operators and multi-digit numbers with leading zeros
 
 ## Quick Start
 
@@ -51,7 +53,7 @@ git clone <repo-url>
 cd fast-matchstick-puzzle-solver
 
 # Install dependencies
-npm install
+pnpm install
 
 # Configure database
 cp .env.example .env
@@ -62,16 +64,16 @@ cp .env.example .env
 
 ```bash
 # If you edit Markdown rule sources, regenerate JSON and sync graph:
-npm run parse-rules
+pnpm run parse-rules
 
 # Initialize graph data (first time or after rule updates)
-npm run init-graph
+pnpm run init-graph
 
 # Start backend server (default port 8080)
-npm run dev
+pnpm dev
 
 # Frontend: open frontend/index.html directly, or serve statically
-npx http-server frontend -p 3000
+pnpm dlx http-server frontend -p 3000
 ```
 
 Then visit: `http://localhost:3000/index.html`
@@ -104,19 +106,22 @@ POST /api/solve
   "equation": "8+3-4=0",
   "mode": "standard",
   "moveCount": 1,
-  "maxSolutions": 100
+  "maxSolutions": 100,
+  "maxMutations": 10000
 }
 ```
 
+`maxMutations` is an optional search cap; the solver stops early once the limit is reached, so a smaller limit may return fewer solutions.
+
 ## Testing
 
->  Tests require the backend service and FalkorDB running simultaneously
+>  Tests require the backend service; the default Memory mode needs no extra database
 
 ```bash
-npm test
+pnpm test
 
 # Test with cache cleared (measures real query speed)
-npm test -- --no-cache
+pnpm test -- --no-cache
 ```
 
 ## Comparison with matchstick-puzzle-solver

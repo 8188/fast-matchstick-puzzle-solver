@@ -297,7 +297,7 @@ export class RealmDBAdapter implements IGraphDatabase {
       const allRelationships = this.realm.objects('Relationship');
       const results: any[][] = [];
       
-      for (const rel of allRelationships) {
+      for (const rel of allRelationships as unknown as Array<{ id: string }>) {
         // 检查关系是否以正确的 from_mode_type 开头
         // 关系ID格式：from_fromMode_type_to_toMode
         // 我们需要检查它是否匹配 symbol_mode_type

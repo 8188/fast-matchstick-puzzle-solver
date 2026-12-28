@@ -133,7 +133,7 @@ async function runTest(
       equation: testCase.equation,
       expected: testCase.expectedSolutions,
       actual: actualCount,
-      success: actualCount >= testCase.expectedSolutions, // 至少达到期望数量
+      success: actualCount === testCase.expectedSolutions,
       solutions: result.solutions?.map((s: any) => s.equation) || []
     };
   } catch (error: any) {

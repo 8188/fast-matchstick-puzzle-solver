@@ -2,7 +2,7 @@
 
 [ 中文](#) | [ English](./README.en.md)
 
-**Version: v0.4**
+**Version: v0.5**
 
 ---
 
@@ -16,6 +16,8 @@
 -  🔧  **泛化移动算法**：基于收支平衡模型支持移动 1、2 根
 -  🎨  **SVG 实时渲染**：输入即显示火柴棒等式预览
 -  ⚙️  **高级语法**：支持 `=+`、`=-`、前导正负号等表达式
+-  ⚡  **求解性能优化**：求解与验证缓存、候选方程去重、原地回溯、变换查询并发加载，并支持可选的 `maxMutations` 搜索上限
+-  🚫  **结果过滤**：过滤连续运算符及 `0` 开头的多位数等非法方程
 
 ## 快速开始
 
@@ -53,7 +55,7 @@ git clone <repo-url>
 cd fast-matchstick-puzzle-solver
 
 # 安装依赖
-npm install
+pnpm install
 
 # 配置数据库
 cp .env.example .env
@@ -64,16 +66,16 @@ cp .env.example .env
 
 ```bash
 # 如果你修改了 Markdown 规则源，可运行以下命令生成 JSON 文件并同步到数据库：
-npm run parse-rules
+pnpm run parse-rules
 
 # 初始化图数据（仅首次或规则更新后）
-npm run init-graph
+pnpm run init-graph
 
 # 启动后端服务（默认端口 8080）
-npm run dev
+pnpm dev
 
 # 前端：直接用浏览器打开 frontend/index.html，或启动静态服务
-npx http-server frontend -p 3000
+pnpm dlx http-server frontend -p 3000
 ```
 
 然后访问：`http://localhost:3000/index.html`
@@ -106,19 +108,22 @@ POST /api/solve
   "equation": "8+3-4=0",
   "mode": "standard",
   "moveCount": 1,
-  "maxSolutions": 100
+  "maxSolutions": 100,
+  "maxMutations": 10000
 }
 ```
 
+`maxMutations` 为可选的搜索上限，达到上限后会提前停止搜索；相同题目设置较小上限时可能返回更少的解。
+
 ## 测试
 
->  测试需要后端服务和 FalkorDB 同时运行
+>  测试需要后端服务运行；默认 Memory 模式无需额外数据库
 
 ```bash
-npm test
+pnpm test
 
 # 清除缓存后测试真实查询速度
-npm test -- --no-cache
+pnpm test -- --no-cache
 ```
 
 ## 与 matchstick-puzzle-solver 的对比
