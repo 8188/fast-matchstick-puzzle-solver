@@ -235,8 +235,8 @@ export class RulesManager {
                 { char: '(0)H', matches: 4, move1: [], add1: ['(6)H', '(9)H'], remove1: [], move2: [], add2: [], remove2: ['=', '(7)H', '(11)H'] },
                 { char: '5', matches: 5, move1: ['3', '(6)H', '(9)H'], add1: [], remove1: [], move2: ['2'], add2: ['8'], remove2: [] },
                 { char: '(9)H', matches: 5, move1: ['3', '5', '(6)H'], add1: [], remove1: ['(0)H'], move2: ['2'], add2: ['8'], remove2: [] },
-                { char: '(6)H', matches: 5, move1: ['5', '(9)H'], add1: [], remove1: ['(0)H'], move2: ['2'], add2: ['8'], remove2: [] },
-                { char: '3', matches: 5, move1: ['2', '5', '(9)H'], add1: [], remove1: [], move2: [], add2: ['8'], remove2: [] },
+                { char: '(6)H', matches: 5, move1: ['5', '(9)H'], add1: [], remove1: ['(0)H'], move2: ['2', '3'], add2: ['8'], remove2: [] },
+                { char: '3', matches: 5, move1: ['2', '5', '(9)H'], add1: [], remove1: [], move2: ['(6)H'], add2: ['8'], remove2: [] },
                 { char: '2', matches: 5, move1: ['3'], add1: [], remove1: [], move2: ['5', '(6)H', '(9)H'], add2: ['8'], remove2: [] },
                 { char: '8', matches: 7, move1: [], add1: [], remove1: [], move2: [], add2: [], remove2: ['2', '3', '5', '(6)H', '(9)H'] },
             ];

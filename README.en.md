@@ -1,4 +1,4 @@
-﻿# Matchstick Equation Solver - Fast Edition 
+# Matchstick Equation Solver - Fast Edition 
 
 [ 中文](./README.md) | [ English](#)
 
@@ -140,10 +140,10 @@ pnpm test -- --no-cache
 ### Performance Notes
 
 **Actual Test Results** (based on 32 test cases):
-- **Memory mode**: ~280ms – Entirely in-process execution with zero DB overhead; fastest startup/response for local testing.
-- **RealmDB**: ~450ms - Slightly faster than the others thanks to direct local object access and no network overhead; ideal for rapid development and small datasets.
-- **FalkorDB**: ~550ms - Lightweight Redis graph database with excellent performance and true concurrent query support, recommended when simulating production or under higher load.
-- **AuraDB**: >27s - Offers the same functionality but is slower due to Neo4j session management and network latency; the benefit is scalability and easy cloud deployment.
+- **Memory mode**: ~230ms – Entirely in-process execution with zero DB overhead; fastest startup/response for local testing.
+- **RealmDB**: <450ms - Slightly faster than the others thanks to direct local object access and no network overhead; ideal for rapid development and small datasets.
+- **FalkorDB**: <550ms - Lightweight Redis graph database with excellent performance and true concurrent query support, recommended when simulating production or under higher load.
+- **AuraDB**: >20s - Offers the same functionality but is slower due to Neo4j session management and network latency; the benefit is scalability and easy cloud deployment.
 
 ##  TODO List
 

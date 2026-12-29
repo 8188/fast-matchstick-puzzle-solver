@@ -492,6 +492,24 @@ export class MatchstickSolver {
     }
   }
   
+  private isRedundantSameTokenChange(
+    record: ChangeRecord,
+    position: number,
+    operation: string
+  ): boolean {
+    const last = record.positions.length - 1;
+    if (last < 0 || record.positions[last] !== position) return false;
+
+    const currentMeta = TRANSFORMATION_METADATA[operation];
+    const previousMeta = TRANSFORMATION_METADATA[record.operations[last]];
+    const currentIsAdd = currentMeta.picked === 0 && currentMeta.placed > 0;
+    const currentIsRemove = currentMeta.picked > 0 && currentMeta.placed === 0;
+    const previousIsAdd = previousMeta.picked === 0 && previousMeta.placed > 0;
+    const previousIsRemove = previousMeta.picked > 0 && previousMeta.placed === 0;
+
+    return (currentIsAdd && previousIsRemove) || (currentIsRemove && previousIsAdd);
+  }
+
   /**
    * 应用 REMOVE 类操作（移除某个 token 的火柴）
    */
@@ -504,6 +522,7 @@ export class MatchstickSolver {
     applyNext: (index: number) => void
   ) {
     for (let i = 0; i < tokens.length; i++) {
+      if (this.isRedundantSameTokenChange(record, i, operation)) continue;
       const token = tokens[i];
       const transformations = opCache.get(token);
       
@@ -540,6 +559,7 @@ export class MatchstickSolver {
   ) {
     // 策略1: 在现有 token 位置添加火柴
     for (let i = 0; i < tokens.length; i++) {
+      if (this.isRedundantSameTokenChange(record, i, operation)) continue;
       const token = tokens[i];
       const transformations = opCache.get(token);
       
